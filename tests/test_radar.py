@@ -393,6 +393,20 @@ class StoreScanWebAndCliTests(unittest.TestCase):
 
         _, after_body = raw_http("GET", "/api/stats")
         self.assertEqual(json.loads(after_body)["starred"], 1)
+
+        code_hl, hl_body = raw_http("GET", "/api/health")
+        self.assertEqual(code_hl, 200)
+        hl_json = json.loads(hl_body)
+        self.assertEqual(hl_json["status"], "ok")
+        self.assertEqual(hl_json["version"], "1.2.0")
+
+        code_rss, rss_body = raw_http("GET", "/feed.xml?verdict=ACT_NOW")
+        self.assertEqual(code_rss, 200)
+        self.assertIn("<rss version=\"2.0\">", rss_body)
+        self.assertIn("[ACT_NOW", rss_body)
+        parsed_back = radar.parse_feed_xml(rss_body.encode("utf-8"), "self-check")
+        self.assertGreaterEqual(len(parsed_back), 2)
+
         self.assertEqual(raw_http("GET", "/api/signals?limit=bad")[0], 400)
         self.assertEqual(raw_http("POST", "/api/status", "[]")[0], 400)
         self.assertEqual(raw_http("POST", "/api/scan", "{}")[0], 200)
@@ -425,6 +439,25 @@ class StoreScanWebAndCliTests(unittest.TestCase):
         self.assertEqual(list_res.returncode, 0, list_res.stderr)
         payload = json.loads(list_res.stdout)
         self.assertGreaterEqual(payload["stats"]["act_now"], 2)
+
+        csv_out = str(Path(self.tmp.name) / "signals.csv")
+        exp_csv = subprocess.run(
+            [sys.executable, str(ROOT / "radar.py"), "export", "--db", self.db_path, "--format", "csv", "--verdict", "ACT_NOW", "--output", csv_out],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(exp_csv.returncode, 0, exp_csv.stderr)
+        csv_text = Path(csv_out).read_text(encoding="utf-8")
+        self.assertIn("fingerprint,watchlist,verdict,score", csv_text)
+        self.assertIn("ACT_NOW", csv_text)
+
+        exp_rss = subprocess.run(
+            [sys.executable, str(ROOT / "radar.py"), "export", "--db", self.db_path, "--format", "rss", "--min-score", "70"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(exp_rss.returncode, 0, exp_rss.stderr)
+        self.assertIn("<rss version=\"2.0\">", exp_rss.stdout)
 
     def test_documented_scan_command_and_exit_codes(self):
         script = str(ROOT / "radar.py")
