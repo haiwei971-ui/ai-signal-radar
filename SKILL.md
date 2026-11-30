@@ -24,7 +24,10 @@ python3 radar.py scan --json
 # 3. Query only high-signal ACT_NOW items from SQLite
 python3 radar.py list --verdict ACT_NOW --min-score 70 --json
 
-# 4. Preview offline demo data + launch Web UI on http://127.0.0.1:8787
+# 4. Export filtered signals to CSV, RSS 2.0 XML, or JSON [NEW in v1.2.0]
+python3 radar.py export --format csv --verdict ACT_NOW --output leads.csv
+
+# 5. Preview offline demo data + launch Web UI (/feed.xml & /api/health included) on http://127.0.0.1:8787
 python3 radar.py demo
 python3 radar.py serve --port 8787
 ```

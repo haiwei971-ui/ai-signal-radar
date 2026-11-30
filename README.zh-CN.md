@@ -42,6 +42,10 @@ python3 radar.py scan
 
 # 3. 只看值得立刻出手的 ACT_NOW 机会
 python3 radar.py list --verdict ACT_NOW --min-score 70
+
+# 4. 导出高分信号为 CSV 表格或 RSS 2.0 订阅源（Web 端亦直接提供 /feed.xml 与 /api/health）[v1.2.0 新增]
+python3 radar.py export --format csv --verdict ACT_NOW --output leads.csv
+python3 radar.py export --format rss --min-score 70 --output feed.xml
 ```
 
 ---

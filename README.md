@@ -5,6 +5,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+[![Version](https://img.shields.io/badge/Version-v1.2.0-38bdf8.svg)](CHANGELOG.md)
+[![CI](https://github.com/haiwei971-ui/ai-signal-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/haiwei971-ui/ai-signal-radar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20stdlib-22c55e.svg)](radar.py)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-38bdf8.svg)](#)
@@ -49,6 +51,10 @@ python3 radar.py scan
 
 # 3. Query only high-signal ACT_NOW opportunities
 python3 radar.py list --verdict ACT_NOW --min-score 70
+
+# 4. Export filtered signals as RSS 2.0, CSV, or JSON (or subscribe via http://127.0.0.1:8787/feed.xml) [NEW in v1.2.0]
+python3 radar.py export --format csv --verdict ACT_NOW --output leads.csv
+python3 radar.py export --format rss --min-score 70 --output feed.xml
 ```
 
 ---

@@ -16,11 +16,13 @@ License: MIT
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime as dt
 import email.utils
 import hashlib
 import html
 import http.server
+import io
 import json
 import os
 import re
@@ -36,7 +38,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 USER_AGENT = f"ai-signal-radar/{VERSION} (+https://github.com/haiwei971-ui/ai-signal-radar)"
 NOTIFICATION_CHANNELS = ("telegram", "discord", "slack", "feishu", "bark")
 NOTIFICATION_LEASE_SECONDS = 300
@@ -1094,6 +1096,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   </div>
   <div style="display:flex;gap:10px;align-items:center;">
     <span id="toast" class="toast"></span>
+    <a href="/feed.xml?verdict=ACT_NOW" target="_blank" rel="noopener noreferrer" style="font-size:12.5px;color:var(--muted);text-decoration:none;border:1px solid var(--border);padding:7px 11px;border-radius:8px;">RSS Feed</a>
     <button id="scanBtn" class="primary" onclick="triggerScan()">Run Live Scan</button>
   </div>
 </header>
@@ -1227,6 +1230,72 @@ loadSignals();
 """
 
 
+def _safe_public_http_url(raw_url: str) -> str:
+    parsed = urllib.parse.urlparse((raw_url or "").strip())
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return parsed.geturl()
+    return ""
+
+
+def render_signals_rss(items: List[Dict[str, Any]], *, feed_url: str = "http://127.0.0.1:8787") -> str:
+    now_rfc = email.utils.format_datetime(dt.datetime.now(dt.timezone.utc))
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<rss version="2.0">',
+        "  <channel>",
+        "    <title>AI Signal Radar — High-Signal Opportunities</title>",
+        f"    <link>{html.escape(_safe_public_http_url(feed_url) or 'http://127.0.0.1:8787')}</link>",
+        "    <description>Filtered opportunities, bounties, buyer leads, and deals scored by ai-signal-radar.</description>",
+        f"    <lastBuildDate>{html.escape(now_rfc)}</lastBuildDate>",
+    ]
+    for it in items:
+        reward = f" [{it['price_or_reward']}]" if it.get("price_or_reward") else ""
+        title = f"[{it.get('verdict', 'WATCH')} {it.get('score', 0)}/100]{reward} {it.get('title', '')}"
+        safe_link = _safe_public_http_url(str(it.get("url", "")))
+        desc_parts = [
+            f"Watchlist: {it.get('watchlist', '')} | Score: {it.get('score', 0)}/100 ({it.get('scored_by', 'rules')})",
+            f"Why: {it.get('reason', '')}",
+        ]
+        if it.get("suggested_action"):
+            desc_parts.append(f"Next: {it['suggested_action']}")
+        if it.get("summary"):
+            desc_parts.append(str(it["summary"]))
+        lines.append("    <item>")
+        lines.append(f"      <title>{html.escape(title)}</title>")
+        if safe_link:
+            lines.append(f"      <link>{html.escape(safe_link)}</link>")
+        lines.append(f'      <guid isPermaLink="false">{html.escape(str(it.get("fingerprint", "")))}</guid>')
+        lines.append(f"      <description>{html.escape(' — '.join(desc_parts))}</description>")
+        lines.append("    </item>")
+    lines.extend(["  </channel>", "</rss>", ""])
+    return "\n".join(lines)
+
+
+CSV_EXPORT_FIELDS = (
+    "fingerprint",
+    "watchlist",
+    "verdict",
+    "score",
+    "price_or_reward",
+    "title",
+    "url",
+    "status",
+    "reason",
+    "suggested_action",
+    "published_at",
+    "scored_by",
+)
+
+
+def render_signals_csv(items: List[Dict[str, Any]]) -> str:
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=CSV_EXPORT_FIELDS, extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    for it in items:
+        writer.writerow({k: it.get(k, "") for k in CSV_EXPORT_FIELDS})
+    return buf.getvalue()
+
+
 def make_handler(cfg: Dict[str, Any], store: SignalStore) -> type:
     lock = threading.Lock()
 
@@ -1252,14 +1321,18 @@ def make_handler(cfg: Dict[str, Any], store: SignalStore) -> type:
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if parsed.path == "/api/health":
+                self._send_json(200, {"status": "ok", "version": VERSION, "stats": store.stats()})
+                return
             if parsed.path == "/api/stats":
                 self._send_json(200, store.stats())
                 return
-            if parsed.path == "/api/signals":
+            if parsed.path in ("/api/signals", "/feed.xml"):
                 qs = urllib.parse.parse_qs(parsed.query)
+                default_limit = "50" if parsed.path == "/feed.xml" else "100"
                 try:
                     min_score = int(qs.get("min_score", ["0"])[0])
-                    limit = int(qs.get("limit", ["100"])[0])
+                    limit = int(qs.get("limit", [default_limit])[0])
                     if not (0 <= min_score <= 100 and 1 <= limit <= 1000):
                         raise ValueError
                 except ValueError:
@@ -1272,6 +1345,15 @@ def make_handler(cfg: Dict[str, Any], store: SignalStore) -> type:
                     min_score=min_score,
                     limit=limit,
                 )
+                if parsed.path == "/feed.xml":
+                    host = self.headers.get("Host") or "127.0.0.1:8787"
+                    xml_body = render_signals_rss(items, feed_url=f"http://{host}").encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/rss+xml; charset=utf-8")
+                    self.send_header("Content-Length", str(len(xml_body)))
+                    self.end_headers()
+                    self.wfile.write(xml_body)
+                    return
                 self._send_json(200, {"items": items})
                 return
             self._send_json(404, {"error": "not found"})
@@ -1441,6 +1523,15 @@ def build_cli() -> argparse.ArgumentParser:
     p_list.add_argument("--limit", type=int, default=25, help="Max rows to display")
     p_list.add_argument("--json", action="store_true", help="Output structured JSON")
 
+    p_export = sub.add_parser("export", help="Export filtered signals as RSS 2.0 XML, CSV, or JSON")
+    p_export.add_argument("--format", choices=["rss", "csv", "json"], default="rss", help="Export format (default: rss)")
+    p_export.add_argument("--watchlist", default="", help="Filter by watchlist name")
+    p_export.add_argument("--verdict", default="", choices=["", "ACT_NOW", "WATCH", "SKIP"], help="Filter by verdict")
+    p_export.add_argument("--status", default="", choices=["", "unread", "starred", "read", "archived"], help="Filter by status")
+    p_export.add_argument("--min-score", type=int, default=0, help="Minimum score (0-100)")
+    p_export.add_argument("--limit", type=int, default=100, help="Max rows to export (default: 100)")
+    p_export.add_argument("--output", default="", help="Write output to file path instead of stdout")
+
     p_demo = sub.add_parser("demo", help="Seed realistic demo signals (offline) to preview CLI & Web UI instantly")
     p_demo.add_argument("--json", action="store_true", help="Output JSON")
 
@@ -1448,7 +1539,7 @@ def build_cli() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     p_serve.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787)")
 
-    for command in (p_init, p_scan, p_list, p_demo, p_serve):
+    for command in (p_init, p_scan, p_list, p_export, p_demo, p_serve):
         command.add_argument("--config", default=argparse.SUPPRESS, help="Path to watchlists config JSON")
         command.add_argument("--db", default=argparse.SUPPRESS, help="Path to SQLite database")
 
@@ -1536,6 +1627,31 @@ def main(argv: Optional[List[str]] = None) -> int:
             st = store.stats()
             print(f"Stats: total={st['total']} | ACT_NOW={st['act_now']} | unread={st['unread']} | starred={st['starred']}")
             print_table(rows)
+        return 0
+
+    if args.cmd == "export":
+        rows = store.query(
+            watchlist=args.watchlist,
+            verdict=args.verdict,
+            status=args.status,
+            min_score=args.min_score,
+            limit=args.limit,
+        )
+        if args.format == "json":
+            rendered = json.dumps({"version": VERSION, "count": len(rows), "items": rows}, indent=2) + "\n"
+        elif args.format == "csv":
+            rendered = render_signals_csv(rows)
+        else:
+            rendered = render_signals_rss(rows)
+        if args.output:
+            try:
+                with open(args.output, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(rendered)
+            except OSError as exc:
+                print(f"[radar] Could not write export file {args.output}: {exc.strerror}", file=sys.stderr)
+                return 2
+        else:
+            sys.stdout.write(rendered)
         return 0
 
     if args.cmd == "serve":
