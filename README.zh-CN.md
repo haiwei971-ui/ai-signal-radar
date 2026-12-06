@@ -48,6 +48,8 @@ python3 radar.py export --format csv --verdict ACT_NOW --output leads.csv
 python3 radar.py export --format rss --min-score 70 --output feed.xml
 ```
 
+RSS 阅读器可以用 `ETag` 检查 `/feed.xml` 是否更新。订阅内容没有变化时，服务器返回 HTTP `304`，省去重复下载。
+
 ---
 
 ## 接入大模型与消息推送

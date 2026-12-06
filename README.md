@@ -5,7 +5,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/Version-v1.2.0-38bdf8.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v1.3.0-38bdf8.svg)](CHANGELOG.md)
 [![CI](https://github.com/haiwei971-ui/ai-signal-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/haiwei971-ui/ai-signal-radar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20stdlib-22c55e.svg)](radar.py)
@@ -56,6 +56,8 @@ python3 radar.py list --verdict ACT_NOW --min-score 70
 python3 radar.py export --format csv --verdict ACT_NOW --output leads.csv
 python3 radar.py export --format rss --min-score 70 --output feed.xml
 ```
+
+RSS readers can revalidate `/feed.xml` with its ETag. An unchanged feed returns HTTP `304` with no response body.
 
 ---
 
