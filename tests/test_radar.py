@@ -398,7 +398,7 @@ class StoreScanWebAndCliTests(unittest.TestCase):
         self.assertEqual(code_hl, 200)
         hl_json = json.loads(hl_body)
         self.assertEqual(hl_json["status"], "ok")
-        self.assertEqual(hl_json["version"], "1.2.0")
+        self.assertEqual(hl_json["version"], "1.3.0")
 
         code_rss, rss_body = raw_http("GET", "/feed.xml?verdict=ACT_NOW")
         self.assertEqual(code_rss, 200)
@@ -410,6 +410,47 @@ class StoreScanWebAndCliTests(unittest.TestCase):
         self.assertEqual(raw_http("GET", "/api/signals?limit=bad")[0], 400)
         self.assertEqual(raw_http("POST", "/api/status", "[]")[0], 400)
         self.assertEqual(raw_http("POST", "/api/scan", "{}")[0], 200)
+
+    def test_rss_conditional_requests_and_xml_text(self):
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        from xml.etree import ElementTree
+
+        item = radar.evaluate_signal(*radar.DEMO_SIGNALS[0], {"enabled": False})
+        item.title = "Demo & more\x01"
+        item.url = "https://[malformed"
+        store = radar.SignalStore(self.db_path)
+        store.insert(item)
+        server = radar.http.server.HTTPServer(("127.0.0.1", 0), radar.make_handler({}, store))
+        thread = radar.threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/feed.xml"
+
+        with urlopen(url, timeout=5) as response:
+            body = response.read()
+            tag = response.headers["ETag"]
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["Cache-Control"], "private, no-cache")
+        entry = ElementTree.fromstring(body).find("./channel/item")
+        self.assertIn("Demo & more", entry.findtext("title"))
+        self.assertIsNone(entry.find("link"))
+
+        for validator in (tag, f'"older", W/{tag}', "*"):
+            with self.subTest(validator=validator), self.assertRaises(HTTPError) as result:
+                urlopen(Request(url, headers={"If-None-Match": validator}), timeout=5)
+            with result.exception as unchanged:
+                self.assertEqual(unchanged.code, 304)
+                self.assertEqual(unchanged.headers["ETag"], tag)
+                self.assertEqual(unchanged.read(), b"")
+
+        store.update_status(item.fingerprint, "archived")
+        with urlopen(Request(url, headers={"If-None-Match": tag}), timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            self.assertNotEqual(response.headers["ETag"], tag)
+            self.assertIsNone(ElementTree.fromstring(response.read()).find("./channel/item"))
 
     def test_cli_init_demo_and_list_subcommands(self):
         init_res = subprocess.run(
