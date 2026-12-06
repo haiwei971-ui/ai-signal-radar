@@ -38,7 +38,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 USER_AGENT = f"ai-signal-radar/{VERSION} (+https://github.com/haiwei971-ui/ai-signal-radar)"
 NOTIFICATION_CHANNELS = ("telegram", "discord", "slack", "feishu", "bark")
 NOTIFICATION_LEASE_SECONDS = 300
@@ -832,7 +832,10 @@ class SignalStore:
         else:
             clauses.append("status != 'archived'")
         params.append(int(limit))
-        sql = f"SELECT * FROM signals WHERE {' AND '.join(clauses)} ORDER BY score DESC, discovered_at DESC LIMIT ?"
+        sql = (
+            f"SELECT * FROM signals WHERE {' AND '.join(clauses)} "
+            "ORDER BY score DESC, discovered_at DESC, fingerprint LIMIT ?"
+        )
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
@@ -1231,22 +1234,30 @@ loadSignals();
 
 
 def _safe_public_http_url(raw_url: str) -> str:
-    parsed = urllib.parse.urlparse((raw_url or "").strip())
+    try:
+        parsed = urllib.parse.urlparse((raw_url or "").strip())
+    except ValueError:
+        return ""
     if parsed.scheme in ("http", "https") and parsed.netloc:
         return parsed.geturl()
     return ""
 
 
+INVALID_XML_TEXT = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _rss_text(value: str) -> str:
+    return html.escape(INVALID_XML_TEXT.sub("", value))
+
+
 def render_signals_rss(items: List[Dict[str, Any]], *, feed_url: str = "http://127.0.0.1:8787") -> str:
-    now_rfc = email.utils.format_datetime(dt.datetime.now(dt.timezone.utc))
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<rss version="2.0">',
         "  <channel>",
         "    <title>AI Signal Radar — High-Signal Opportunities</title>",
-        f"    <link>{html.escape(_safe_public_http_url(feed_url) or 'http://127.0.0.1:8787')}</link>",
+        f"    <link>{_rss_text(_safe_public_http_url(feed_url) or 'http://127.0.0.1:8787')}</link>",
         "    <description>Filtered opportunities, bounties, buyer leads, and deals scored by ai-signal-radar.</description>",
-        f"    <lastBuildDate>{html.escape(now_rfc)}</lastBuildDate>",
     ]
     for it in items:
         reward = f" [{it['price_or_reward']}]" if it.get("price_or_reward") else ""
@@ -1261,11 +1272,11 @@ def render_signals_rss(items: List[Dict[str, Any]], *, feed_url: str = "http://1
         if it.get("summary"):
             desc_parts.append(str(it["summary"]))
         lines.append("    <item>")
-        lines.append(f"      <title>{html.escape(title)}</title>")
+        lines.append(f"      <title>{_rss_text(title)}</title>")
         if safe_link:
-            lines.append(f"      <link>{html.escape(safe_link)}</link>")
-        lines.append(f'      <guid isPermaLink="false">{html.escape(str(it.get("fingerprint", "")))}</guid>')
-        lines.append(f"      <description>{html.escape(' — '.join(desc_parts))}</description>")
+            lines.append(f"      <link>{_rss_text(safe_link)}</link>")
+        lines.append(f'      <guid isPermaLink="false">{_rss_text(str(it.get("fingerprint", "")))}</guid>')
+        lines.append(f"      <description>{_rss_text(' — '.join(desc_parts))}</description>")
         lines.append("    </item>")
     lines.extend(["  </channel>", "</rss>", ""])
     return "\n".join(lines)
@@ -1311,6 +1322,26 @@ def make_handler(cfg: Dict[str, Any], store: SignalStore) -> type:
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_rss(self, items: List[Dict[str, Any]]) -> None:
+            host = self.headers.get("Host") or "127.0.0.1:8787"
+            body = render_signals_rss(items, feed_url=f"http://{host}").encode("utf-8")
+            etag = f'"{hashlib.sha256(body).hexdigest()}"'
+            validators = ",".join(self.headers.get_all("If-None-Match", []))
+            tags = (
+                tag.removeprefix("W/")
+                for tag in re.findall(r'(?:W/)?"[^"]*"', validators)
+            )
+            unchanged = validators.strip() == "*" or etag in tags
+            self.send_response(304 if unchanged else 200)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "private, no-cache")
+            if not unchanged:
+                self.send_header("Content-Type", "application/rss+xml; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not unchanged:
+                self.wfile.write(body)
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path in ("/", "/index.html"):
@@ -1346,13 +1377,7 @@ def make_handler(cfg: Dict[str, Any], store: SignalStore) -> type:
                     limit=limit,
                 )
                 if parsed.path == "/feed.xml":
-                    host = self.headers.get("Host") or "127.0.0.1:8787"
-                    xml_body = render_signals_rss(items, feed_url=f"http://{host}").encode("utf-8")
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/rss+xml; charset=utf-8")
-                    self.send_header("Content-Length", str(len(xml_body)))
-                    self.end_headers()
-                    self.wfile.write(xml_body)
+                    self._send_rss(items)
                     return
                 self._send_json(200, {"items": items})
                 return
