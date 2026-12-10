@@ -11,7 +11,9 @@
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B%20stdlib-22c55e.svg)](radar.py)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-38bdf8.svg)](#)
 
-Built & maintained by **Harvey | Tech Builder** ([harveyi.com](https://harveyi.com) · [@lxy71 on X](https://x.com/lxy71)).
+Built & maintained by **Harvey | AI Code Verification** ([harveyi.com](https://harveyi.com) · [@lxy71 on X](https://x.com/lxy71)).
+
+**Discover actionable opportunities.** A companion opportunity-discovery project from Harvey, not a verification engine. [Harvey product portfolio](https://harveyi.com).
 
 ---
 
