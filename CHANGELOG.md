@@ -3,7 +3,9 @@
 All notable changes to `ai-signal-radar` are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [1.3.0] - 2026-12-06
+## [1.3.0] - 2026-12-07
+
+[Published on GitHub](https://github.com/haiwei971-ui/ai-signal-radar/releases/tag/v1.3.0) on December 7 from the December 6 source commit.
 
 - RSS readers that send a matching `If-None-Match` receive `304 Not Modified` without an XML body. The feed uses a stable ETag for unchanged results.
 - RSS output filters invalid XML characters and omits malformed item URLs so one bad item cannot break the feed.
